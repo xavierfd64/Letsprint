@@ -26,15 +26,21 @@ export default auth((req) => {
   const isLoggedIn = !!req.auth;
   const role = req.auth?.user?.role;
 
+  const withPathnameHeader = () => {
+    const headers = new Headers(req.headers);
+    headers.set("x-pathname", nextUrl.pathname);
+    return NextResponse.next({ request: { headers } });
+  };
+
   if (nextUrl.pathname === "/login") {
     if (isLoggedIn && role) {
       return NextResponse.redirect(new URL(ROLE_HOME[role], nextUrl));
     }
-    return NextResponse.next();
+    return withPathnameHeader();
   }
 
   const match = ROLE_PREFIXES.find((r) => nextUrl.pathname.startsWith(r.prefix));
-  if (!match) return NextResponse.next();
+  if (!match) return withPathnameHeader();
 
   if (!isLoggedIn) {
     const loginUrl = new URL("/login", nextUrl);
@@ -46,7 +52,7 @@ export default auth((req) => {
     return NextResponse.redirect(new URL(ROLE_HOME[role ?? "CUSTOMER"], nextUrl));
   }
 
-  return NextResponse.next();
+  return withPathnameHeader();
 });
 
 export const config = {
