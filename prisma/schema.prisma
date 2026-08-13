@@ -1,0 +1,458 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  ADMIN
+  STAFF
+  PRODUCTION
+  CUSTOMER
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum OrderStatus {
+  PENDING_APPROVAL
+  APPROVED
+  IN_PRODUCTION
+  READY
+  RELEASED
+  COMPLETED
+  ON_HOLD
+  CANCELLED
+}
+
+enum PaymentTermType {
+  STANDARD
+  APPROVED_TERMS
+}
+
+enum JobOrderStatus {
+  PENDING
+  IN_DESIGN
+  IN_PRODUCTION
+  QC
+  REWORK
+  READY
+  RELEASED
+  COMPLETED
+  ON_HOLD
+}
+
+enum StageProgressStatus {
+  LOCKED
+  READY
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum QCResult {
+  PASS
+  FAIL
+}
+
+enum ReworkStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum PaymentType {
+  PARTIAL
+  FULL
+  TERMS_INVOICE
+}
+
+enum PaymentStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+}
+
+enum PaymentExceptionType {
+  GOVERNMENT
+  LARGE_ACCOUNT
+  OTHER
+}
+
+enum FulfillmentMethod {
+  PICKUP
+  DELIVERY
+  INSTALLATION
+}
+
+enum FulfillmentStatus {
+  PENDING
+  SCHEDULED
+  IN_TRANSIT
+  DELIVERED
+  INSTALLED
+  COMPLETED
+}
+
+enum FileAssetType {
+  CUSTOMER_FILE
+  DESIGN_DRAFT
+  APPROVED_DESIGN
+  PRODUCTION_FILE
+  QC_EVIDENCE
+  PAYMENT_PROOF
+}
+
+// ---------------------------------------------------------------------------
+// Core models
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  customer Customer?
+
+  createdQuotations       Quotation[]           @relation("QuotationCreatedBy")
+  recordedPayments        Payment[]             @relation("PaymentRecordedBy")
+  approvedPaymentExceptions PaymentException[]  @relation("PaymentExceptionApprovedBy")
+  assignedStageProgresses JobOrderStageProgress[] @relation("StageAssignedUser")
+  inspectedQCRecords      QCRecord[]            @relation("QCInspectedBy")
+  uploadedFiles           FileAsset[]           @relation("FileUploadedBy")
+  auditLogs               AuditLog[]
+
+  @@map("users")
+}
+
+model Customer {
+  id          String   @id @default(cuid())
+  userId      String?  @unique
+  user        User?    @relation(fields: [userId], references: [id])
+  name        String
+  contactInfo String?
+  company     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  quotations Quotation[]
+  orders     Order[]
+
+  @@map("customers")
+}
+
+// ---------------------------------------------------------------------------
+// Quotation -> Order
+// ---------------------------------------------------------------------------
+
+model Quotation {
+  id          String          @id @default(cuid())
+  quotationNo String          @unique
+  customerId  String
+  customer    Customer        @relation(fields: [customerId], references: [id])
+  status      QuotationStatus @default(DRAFT)
+  totalAmount Decimal         @default(0) @db.Decimal(12, 2)
+  createdById String
+  createdBy   User            @relation("QuotationCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  approvedAt  DateTime?
+  rejectedAt  DateTime?
+
+  items  QuotationItem[]
+  orders Order[]
+  files  FileAsset[]
+
+  @@map("quotations")
+}
+
+model QuotationItem {
+  id          String    @id @default(cuid())
+  quotationId String
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  productType String
+  description String
+  quantity    Int
+  unitPrice   Decimal   @db.Decimal(12, 2)
+  subtotal    Decimal   @db.Decimal(12, 2)
+
+  @@map("quotation_items")
+}
+
+model Order {
+  id              String          @id @default(cuid())
+  orderNo         String          @unique
+  customerId      String
+  customer        Customer        @relation(fields: [customerId], references: [id])
+  quotationId     String?
+  quotation       Quotation?      @relation(fields: [quotationId], references: [id])
+  status          OrderStatus     @default(PENDING_APPROVAL)
+  paymentTermType PaymentTermType @default(STANDARD)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  approvedAt      DateTime?
+  completedAt     DateTime?
+
+  jobOrders          JobOrder[]
+  payments           Payment[]
+  paymentExceptions  PaymentException[]
+
+  @@map("orders")
+}
+
+// ---------------------------------------------------------------------------
+// Production workflow templates
+// ---------------------------------------------------------------------------
+
+model ProductionWorkflowTemplate {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  stages    ProductionStageTemplate[]
+  jobOrders JobOrder[]
+
+  @@map("production_workflow_templates")
+}
+
+model ProductionStageTemplate {
+  id                 String                     @id @default(cuid())
+  workflowTemplateId String
+  workflowTemplate   ProductionWorkflowTemplate @relation(fields: [workflowTemplateId], references: [id], onDelete: Cascade)
+  name               String
+  sequenceOrder      Int
+  requiresQC         Boolean                    @default(false)
+
+  stageProgresses JobOrderStageProgress[]
+  reworkRecords   ReworkRecord[]
+
+  @@unique([workflowTemplateId, sequenceOrder])
+  @@map("production_stage_templates")
+}
+
+// ---------------------------------------------------------------------------
+// Job Orders / Production
+// ---------------------------------------------------------------------------
+
+model JobOrder {
+  id                 String                     @id @default(cuid())
+  jobOrderNo         String                     @unique
+  orderId            String
+  order              Order                      @relation(fields: [orderId], references: [id])
+  productType        String
+  description        String
+  quantity            Int
+  workflowTemplateId String
+  workflowTemplate   ProductionWorkflowTemplate @relation(fields: [workflowTemplateId], references: [id])
+  currentStageId     String?
+  status             JobOrderStatus             @default(PENDING)
+  deadline           DateTime?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+  releasedAt         DateTime?
+  completedAt        DateTime?
+
+  stageProgresses JobOrderStageProgress[]
+  qcRecords       QCRecord[]
+  reworkRecords   ReworkRecord[]
+  fulfillments    Fulfillment[]
+  files           FileAsset[]
+
+  @@map("job_orders")
+}
+
+model JobOrderStageProgress {
+  id              String               @id @default(cuid())
+  jobOrderId      String
+  jobOrder        JobOrder             @relation(fields: [jobOrderId], references: [id], onDelete: Cascade)
+  stageTemplateId String
+  stageTemplate   ProductionStageTemplate @relation(fields: [stageTemplateId], references: [id])
+  status          StageProgressStatus  @default(LOCKED)
+  assignedUserId  String?
+  assignedUser    User?                @relation("StageAssignedUser", fields: [assignedUserId], references: [id])
+  startedAt       DateTime?
+  completedAt     DateTime?
+  notes           String?
+
+  qcRecords     QCRecord[]
+  reworkRecords ReworkRecord[] @relation("ReworkAssignedStageProgress")
+
+  @@unique([jobOrderId, stageTemplateId])
+  @@map("job_order_stage_progress")
+}
+
+model QCRecord {
+  id               String    @id @default(cuid())
+  jobOrderId       String
+  jobOrder         JobOrder  @relation(fields: [jobOrderId], references: [id])
+  stageProgressId  String
+  stageProgress    JobOrderStageProgress @relation(fields: [stageProgressId], references: [id])
+  result           QCResult
+  quantityChecked  Int
+  quantityFailed   Int       @default(0)
+  defectDescription String?
+  inspectedById    String
+  inspectedBy      User      @relation("QCInspectedBy", fields: [inspectedById], references: [id])
+  inspectedAt      DateTime  @default(now())
+
+  reworkRecord ReworkRecord?
+  files        FileAsset[]
+
+  @@map("qc_records")
+}
+
+model ReworkRecord {
+  id              String       @id @default(cuid())
+  jobOrderId      String
+  jobOrder        JobOrder     @relation(fields: [jobOrderId], references: [id])
+  qcRecordId      String       @unique
+  qcRecord        QCRecord     @relation(fields: [qcRecordId], references: [id])
+  description     String
+  assignedStageId String
+  assignedStage   ProductionStageTemplate @relation(fields: [assignedStageId], references: [id])
+  assignedStageProgressId String?
+  assignedStageProgress   JobOrderStageProgress? @relation("ReworkAssignedStageProgress", fields: [assignedStageProgressId], references: [id])
+  status          ReworkStatus @default(PENDING)
+  createdAt       DateTime     @default(now())
+  completedAt     DateTime?
+
+  @@map("rework_records")
+}
+
+// ---------------------------------------------------------------------------
+// Payments
+// ---------------------------------------------------------------------------
+
+model Payment {
+  id            String        @id @default(cuid())
+  orderId       String
+  order         Order         @relation(fields: [orderId], references: [id])
+  amount        Decimal       @db.Decimal(12, 2)
+  type          PaymentType
+  method        String
+  proofFileUrl  String?
+  recordedById  String
+  recordedBy    User          @relation("PaymentRecordedBy", fields: [recordedById], references: [id])
+  status        PaymentStatus @default(PENDING_VERIFICATION)
+  verifiedAt    DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@map("payments")
+}
+
+model PaymentException {
+  id          String                @id @default(cuid())
+  orderId     String
+  order       Order                 @relation(fields: [orderId], references: [id])
+  type        PaymentExceptionType
+  approvedById String
+  approvedBy  User                  @relation("PaymentExceptionApprovedBy", fields: [approvedById], references: [id])
+  notes       String?
+  createdAt   DateTime              @default(now())
+
+  @@map("payment_exceptions")
+}
+
+// ---------------------------------------------------------------------------
+// Fulfillment
+// ---------------------------------------------------------------------------
+
+model Fulfillment {
+  id              String            @id @default(cuid())
+  jobOrderId      String
+  jobOrder        JobOrder          @relation(fields: [jobOrderId], references: [id])
+  method          FulfillmentMethod
+  status          FulfillmentStatus @default(PENDING)
+  trackingNumber  String?
+  scheduledAt     DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@map("fulfillments")
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+model FileAsset {
+  id          String        @id @default(cuid())
+  jobOrderId  String?
+  jobOrder    JobOrder?     @relation(fields: [jobOrderId], references: [id])
+  quotationId String?
+  quotation   Quotation?    @relation(fields: [quotationId], references: [id])
+  qcRecordId  String?
+  qcRecord    QCRecord?     @relation(fields: [qcRecordId], references: [id])
+  uploadedById String
+  uploadedBy  User          @relation("FileUploadedBy", fields: [uploadedById], references: [id])
+  type        FileAssetType
+  url         String
+  fileName    String
+  version     Int           @default(1)
+  createdAt   DateTime      @default(now())
+
+  @@map("file_assets")
+}
+
+// ---------------------------------------------------------------------------
+// Audit log
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  changes    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Out-of-scope-for-MVP stubs (data model only, no UI/logic) — kept so these
+// can be built out later without a schema rewrite.
+// ---------------------------------------------------------------------------
+
+model InventoryLot {
+  id         String   @id @default(cuid())
+  materialName String
+  quantity   Decimal  @db.Decimal(12, 2)
+  unit       String
+  receivedAt DateTime @default(now())
+  notes      String?
+
+  @@map("inventory_lots")
+}
+
+model RewardPoint {
+  id         String   @id @default(cuid())
+  customerId String
+  points     Int
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@map("reward_points")
+}
