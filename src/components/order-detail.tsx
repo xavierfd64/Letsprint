@@ -227,10 +227,10 @@ export function OrderDetail({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {jo.status === "READY" && (
+                {(jo.status === "READY" || jo.status === "ON_HOLD") && (
                   <form action={releaseJobOrderAction.bind(null, order.id, jo.id)}>
                     <Button type="submit" size="sm">
-                      Release
+                      {jo.status === "ON_HOLD" ? "Retry release" : "Release"}
                     </Button>
                   </form>
                 )}

@@ -89,7 +89,7 @@ async function isOrderFullyPaidOrExempt(orderId: string): Promise<boolean> {
 export async function releaseJobOrder(jobOrderId: string, actorId: string) {
   const jobOrder = await prisma.jobOrder.findUnique({ where: { id: jobOrderId } });
   if (!jobOrder) throw new ApiError(404, "Job order not found");
-  if (jobOrder.status !== "READY") {
+  if (jobOrder.status !== "READY" && jobOrder.status !== "ON_HOLD") {
     throw new ApiError(400, "Job order must be READY (all production stages complete) before release");
   }
 

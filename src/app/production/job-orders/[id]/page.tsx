@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { prisma } from "@/lib/prisma";
+import { canOrderStartProduction } from "@/lib/services/orders";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +31,8 @@ export default async function ProductionJobOrderDetailPage({ params }: { params:
 
   const activeStage = jobOrder.stageProgresses.find((s) => s.status === "IN_PROGRESS");
   const pendingRework = jobOrder.reworkRecords.find((r) => r.status !== "COMPLETED");
+  const isFirstStage = jobOrder.status === "PENDING";
+  const paymentGateOpen = isFirstStage ? await canOrderStartProduction(jobOrder.orderId) : true;
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -60,12 +63,15 @@ export default async function ProductionJobOrderDetailPage({ params }: { params:
               </div>
               <div className="flex items-center gap-2">
                 <StatusBadge status={sp.status} />
-                {sp.status === "READY" && (
+                {sp.status === "READY" && (isFirstStage ? paymentGateOpen : true) && (
                   <form action={startStageAction.bind(null, jobOrder.id, sp.stageTemplateId)}>
                     <Button type="submit" size="sm">
                       Start
                     </Button>
                   </form>
+                )}
+                {sp.status === "READY" && isFirstStage && !paymentGateOpen && (
+                  <span className="text-xs text-destructive">Awaiting payment</span>
                 )}
                 {sp.status === "IN_PROGRESS" && !sp.stageTemplate.requiresQC && (
                   <form action={completeStageAction.bind(null, jobOrder.id, sp.stageTemplateId)}>
