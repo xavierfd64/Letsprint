@@ -198,9 +198,13 @@ export function OrderDetail({
             <div key={jo.id} className="rounded-md border p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <Link href={`${basePath.startsWith("/admin") ? "/admin" : "/staff"}/orders/${order.id}`} className="font-medium hover:underline">
-                    {jo.jobOrderNo}
-                  </Link>
+                  {basePath.startsWith("/admin") ? (
+                    <Link href={`/production/job-orders/${jo.id}`} className="font-medium hover:underline">
+                      {jo.jobOrderNo}
+                    </Link>
+                  ) : (
+                    <span className="font-medium">{jo.jobOrderNo}</span>
+                  )}
                   <p className="text-sm text-muted-foreground">
                     {jo.productType} × {jo.quantity} — {jo.workflowTemplate.name} workflow
                   </p>
